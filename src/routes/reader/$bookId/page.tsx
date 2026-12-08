@@ -186,14 +186,15 @@ function ReaderPage() {
     settings.update({ fontScale: next });
   }
 
-  // TXT pages by scrolling; the centre still toggles the chrome.
+  // TXT pages by scrolling; the middle 20% still toggles the chrome, matching
+  // the 40% tap zones the EPUB renderer gets.
   function handleTextTap(event: React.MouseEvent<HTMLDivElement>) {
     if (window.getSelection()?.toString()) return;
     const scroller = textHostRef.current?.querySelector<HTMLElement>(".text-reader");
     if (!scroller) return;
     const width = event.currentTarget.clientWidth;
-    if (event.clientX < width * 0.3) scroller.scrollBy({ top: -scroller.clientHeight * 0.9, behavior: "smooth" });
-    else if (event.clientX > width * 0.7) scroller.scrollBy({ top: scroller.clientHeight * 0.9, behavior: "smooth" });
+    if (event.clientX < width * 0.4) scroller.scrollBy({ top: -scroller.clientHeight * 0.9, behavior: "smooth" });
+    else if (event.clientX > width * 0.6) scroller.scrollBy({ top: scroller.clientHeight * 0.9, behavior: "smooth" });
     else setIsChromeVisible((visible) => !visible);
   }
 

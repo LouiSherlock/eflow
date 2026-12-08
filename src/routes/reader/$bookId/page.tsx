@@ -110,61 +110,6 @@ function TocBranch({ items, depth, activeHref, expanded, onToggle, onNavigate }:
 const FONT_MIN = 0.8;
 const FONT_MAX = 1.5;
 
-/** Pixels a wheel gesture must travel before it counts as one page turn. */
-const WHEEL_STEP = 40;
-/** A single event at least this large is a physical wheel notch. */
-const WHEEL_NOTCH = 50;
-/** A single gesture arrives as many events; this keeps it to one page. */
-const WHEEL_COOLDOWN = 450;
-/** Notches closer than this are treated as one (some mice repeat events). */
-const WHEEL_REPEAT = 120;
-
-/**
- * Turns wheel input into page turns. A physical wheel sends a single large
- * delta per notch, so it pages immediately; a trackpad sends a long tail of
- * small deltas, which are accumulated to `WHEEL_STEP` and then held off for
- * `WHEEL_COOLDOWN` so one swipe is one page. Ctrl/meta/alt wheels are left
- * alone (pinch-zoom and browser zoom).
- */
-function createWheelPager(turn: (direction: 1 | -1) => void) {
-  let accumulated = 0;
-  let lastTurn = 0;
-  let lastEvent = 0;
-  return (event: WheelEvent) => {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
-    const dominant =
-      Math.abs(event.deltaX) > Math.abs(event.deltaY)
-        ? event.deltaX
-        : event.deltaY;
-    // Line- and page-based mice report 1–3 units instead of pixels.
-    const scale = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1;
-    const delta = dominant * scale;
-    if (delta === 0) return;
-    event.preventDefault();
-    // Wall clock, not `event.timeStamp`: book sections are their own documents
-    // with their own time origin, and the cooldown has to span all of them.
-    const now = Date.now();
-    if (now - lastEvent > 200) accumulated = 0; // a new gesture
-    lastEvent = now;
-
-    if (Math.abs(delta) >= WHEEL_NOTCH) {
-      if (now - lastTurn < WHEEL_REPEAT) return;
-      lastTurn = now;
-      accumulated = 0;
-      turn(delta > 0 ? 1 : -1);
-      return;
-    }
-
-    if (now - lastTurn < WHEEL_COOLDOWN) return;
-    if (accumulated !== 0 && Math.sign(accumulated) !== Math.sign(delta)) accumulated = 0;
-    accumulated += delta;
-    if (Math.abs(accumulated) < WHEEL_STEP) return;
-    lastTurn = now;
-    accumulated = 0;
-    turn(delta > 0 ? 1 : -1);
-  };
-}
-
 function ReaderPage() {
   const { bookId } = Route.useParams();
   const navigate = useNavigate();
@@ -283,29 +228,6 @@ function ReaderPage() {
     let cancelled = false;
     let saveTimer: number | undefined;
     let view: FoliateView | null = null;
-    // Wheel paging: one instance per opened book, shared by the app window and
-    // every book section, so the cooldown spans the whole gesture.
-    const pageByWheel = createWheelPager((direction) => {
-      const target = viewRef.current;
-      // The renderer only exists once `open()`/`init()` got far enough; a
-      // wheel before that would reject inside foliate.
-      if (!target?.renderer) return;
-      void (direction > 0 ? target.next() : target.prev()).catch(() => undefined);
-    });
-    const wheelBoundDocs = new WeakSet<Document>();
-    /*
-     * The 40% tap zones sit above the iframe, so wheels over them never reach
-     * the book document; page from the app side too. Panels and the chrome keep
-     * their own scrolling/wheel behaviour.
-     */
-    const handleWindowWheel = (event: WheelEvent) => {
-      const target = event.target as Element | null;
-      if (target?.closest?.(
-        ".reader-chrome-layer, .reader-toc-layer, .reader-font-panel, .reader-eye-care-panel",
-      )) return;
-      pageByWheel(event);
-    };
-    window.addEventListener("wheel", handleWindowWheel, { passive: false });
     const closeView = (target: FoliateView) => {
       target.close();
       // foliate-js may still finish open() after this effect was cleaned up.
@@ -337,12 +259,6 @@ function ReaderPage() {
           if (cancelled) return;
           const doc = event.detail?.doc;
           if (!doc) return;
-          // Wheel paging inside the book document; sections are recreated on
-          // repagination, and a section can load more than once, so bind once.
-          if (!wheelBoundDocs.has(doc)) {
-            wheelBoundDocs.add(doc);
-            doc.addEventListener("wheel", pageByWheel, { passive: false });
-          }
           // Each loaded section is its own document; tag it so `readerCss`
           // (applied by foliate to this doc) can outrank the book's CSS.
           doc.documentElement.id = BOOK_ROOT_ID;
@@ -402,7 +318,6 @@ function ReaderPage() {
     return () => {
       cancelled = true;
       window.clearTimeout(saveTimer);
-      window.removeEventListener("wheel", handleWindowWheel);
       if (view) closeView(view);
     };
   }, [bookId, book?.format, isReady, navigate, updateProgress]);
@@ -412,8 +327,7 @@ function ReaderPage() {
     viewRef.current?.renderer?.setStyles?.(readerCss(settings.fontScale, settings.lineHeight, settings.paragraphSpacing, settings.justify, theme));
   }, [theme, settings.fontScale, settings.lineHeight, settings.paragraphSpacing, settings.justify]);
 
-  // Desktop input: arrow keys turn pages like tapping the edges; the mouse
-  // wheel does the same through `createWheelPager` in the open effect.
+  // Desktop keyboards: the arrow keys turn the page like tapping the edges.
   useEffect(() => {
     if (!book || book.format === "TXT") return;
     const onKeyDown = (event: KeyboardEvent) => {
